@@ -21,6 +21,78 @@ function favicon () {
   return utils.extractFilename(config.get('application.favicon'))
 }
 
+function isSafeExpression (expr: string): boolean {
+  let i = 0
+  const len = expr.length
+  let cleanCode = ''
+
+  while (i < len) {
+    const char = expr[i]
+    if (char === '"' || char === "'" || char === '`') {
+      const quoteType = char
+      i++
+      let strVal = ''
+      let closed = false
+      while (i < len) {
+        if (expr[i] === '\\') {
+          if (i + 1 < len) {
+            strVal += expr[i] + expr[i + 1]
+            i += 2
+          } else {
+            strVal += expr[i]
+            i++
+          }
+        } else if (expr[i] === quoteType) {
+          closed = true
+          i++
+          break
+        } else {
+          if (quoteType === '`' && expr[i] === '$' && expr[i + 1] === '{') {
+            return false
+          }
+          strVal += expr[i]
+          i++
+        }
+      }
+      if (!closed) {
+        return false
+      }
+      cleanCode += '"string"'
+    } else {
+      cleanCode += char
+      i++
+    }
+  }
+
+  const trimmed = cleanCode.trim()
+  if (trimmed === '') {
+    return true
+  }
+
+  const identifierRegex = /^[a-zA-Z_][a-zA-Z0-9_]*$/
+  if (identifierRegex.test(trimmed)) {
+    const blockedKeywords = ['process', 'global', 'window', 'document', 'eval', 'Function', 'require', 'import', 'constructor', 'prototype', '__proto__', 'mainModule']
+    if (blockedKeywords.includes(trimmed)) {
+      return false
+    }
+    return true
+  }
+
+  const withoutStringsAndNumbers = trimmed
+    .replace(/"string"/g, '')
+    .replace(/[0-9]+/g, '')
+    .replace(/\s+/g, '')
+
+  for (let idx = 0; idx < withoutStringsAndNumbers.length; idx++) {
+    const c = withoutStringsAndNumbers[idx]
+    if (c !== '+' && c !== '-' && c !== '*' && c !== '/' && c !== '%' && c !== '(' && c !== ')') {
+      return false
+    }
+  }
+
+  return true
+}
+
 export function getUserProfile () {
   return async (req: Request, res: Response, next: NextFunction) => {
     let template: string
@@ -57,6 +129,9 @@ export function getUserProfile () {
       try {
         if (!code) {
           throw new Error('Username is null')
+        }
+        if (!isSafeExpression(code)) {
+          throw new Error('Unsafe expression')
         }
         username = eval(code) // eslint-disable-line no-eval
       } catch (err) {
